@@ -92,18 +92,28 @@ const TERM_AMBIGUOUS = new Set([
   '板子',
 ]);
 
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function loadTerms(glossaryPath) {
   const terms = [];
+  const protectedSet = new Set();
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(glossaryPath, 'utf8'));
   } catch (e) {
     console.error(`[doc-quality] 读取术语表失败: ${glossaryPath} (${e.message})`);
+    terms.protectedPhrases = [];
+    terms.derivedForms = [];
     return terms;
   }
   for (const entry of raw.glossary || []) {
     if (entry['状态'] && entry['状态'] !== '现行') continue;
     const std = entry['标准写法'];
+    for (const phrase of entry['保护写法'] || []) {
+      if (typeof phrase === 'string' && phrase.trim()) protectedSet.add(phrase);
+    }
     for (const wrong of entry['错误写法'] || []) {
       if (!wrong || wrong === std) continue;
       if (TERM_AMBIGUOUS.has(wrong)) continue;
@@ -113,6 +123,19 @@ function loadTerms(glossaryPath) {
   }
   // 长形式优先，避免 "RDK-S100" 先被 "S100" 命中
   terms.sort((a, b) => b.wrong.length - a.wrong.length);
+  const protectedPhrases = [...protectedSet].sort((a, b) => b.length - a.length);
+  terms.protectedPhrases = protectedPhrases;
+  // 由「错误写法 → 标准写法」的机械替换可能生成的冗余派生写法，如「地瓜机器人」→「D-Robotics 机器人」
+  const derivedForms = [];
+  for (const phrase of protectedPhrases) {
+    for (const t of terms) {
+      if (!t.wrong || !phrase.startsWith(t.wrong) || phrase.length <= t.wrong.length) continue;
+      const suffix = phrase.slice(t.wrong.length);
+      const re = new RegExp(`(?<![A-Za-z0-9_.-])${escapeRegExp(t.std)}\\s*${escapeRegExp(suffix)}`);
+      derivedForms.push({ wrong: t.wrong, std: t.std, protectedPhrase: phrase, suffix, regex: re });
+    }
+  }
+  terms.derivedForms = derivedForms;
   return terms;
 }
 
@@ -145,6 +168,7 @@ const RULES = {
   'spacing/cjk-latin': { severity: 'error', desc: '中英文/数字之间缺空格' },
   'spacing/cjk-link': { severity: 'warn', desc: '中文与链接之间缺空格' },
   'term/wrong-form': { severity: 'error', desc: '术语错误写法' },
+  'term/derived-form': { severity: 'error', desc: '术语错误替换产生的冗余派生写法' },
   'image/http': { severity: 'error', desc: '图片使用 http://' },
   'code/fence-language': { severity: 'error', desc: '代码块未标注语言' },
   'heading/h1-missing': { severity: 'error', desc: '缺少 H1' },
@@ -160,6 +184,15 @@ const RULES = {
 
 // 数值 + fps：数字前不能紧贴字母/数字/点/@（排除 YOLOv8、1080p30fps、1920x1080@30fps 等规格写法）
 const FPS_UNIT_RE = /(?<![A-Za-z0-9_.@])(\d+(?:\.\d+)?)\s*(?:FPS|Fps|fps)\b/g;
+
+function maskProtectedPhrases(s, phrases) {
+  let out = s;
+  for (const p of phrases || []) {
+    if (!p) continue;
+    out = out.split(p).join(' '.repeat(p.length));
+  }
+  return out;
+}
 
 function scanFile(file, text, terms) {
   const findings = [];
@@ -342,13 +375,25 @@ function scanFile(file, text, terms) {
       }
     }
 
+    // --- 术语错误替换的派生写法（如「地瓜机器人」被误替换为「D-Robotics 机器人」）---
+    for (const d of terms.derivedForms || []) {
+      const hit = d.regex.exec(m);
+      if (hit) {
+        push('term/derived-form', lineNo,
+          `「${hit[0]}」疑似由「${d.wrong}」误替换生成，请恢复为「${d.protectedPhrase}」或改为「${d.std}」`, hit[0]);
+      }
+    }
+
     // --- 术语（在掩码后的行上，行内代码已排除；英文文档跳过）---
-    for (const t of isZh ? terms : []) {
-      const hit = findTerm(m, t.wrong);
-      if (!hit) continue;
-      push('term/wrong-form', lineNo, `「${t.wrong}」→「${t.std}」`, hit.text);
-      // 已命中的片段掩掉，避免长形式（「Xburn 工具」）与其子串（「Xburn」）重复计数
-      m = m.slice(0, hit.index) + ' '.repeat(hit.text.length) + m.slice(hit.index + hit.text.length);
+    if (isZh) {
+      m = maskProtectedPhrases(m, terms.protectedPhrases || []);
+      for (const t of terms) {
+        const hit = findTerm(m, t.wrong);
+        if (!hit) continue;
+        push('term/wrong-form', lineNo, `「${t.wrong}」→「${t.std}」`, hit.text);
+        // 已命中的片段掩掉，避免长形式（「Xburn 工具」）与其子串（「Xburn」）重复计数
+        m = m.slice(0, hit.index) + ' '.repeat(hit.text.length) + m.slice(hit.index + hit.text.length);
+      }
     }
   }
 
@@ -444,6 +489,24 @@ function termRegex(wrong) {
   return new RegExp(`(?<![A-Za-z0-9_.-])${escaped}(?![A-Za-z0-9_.-])`, 'g');
 }
 
+function protectSpans(s, phrases) {
+  const saved = [];
+  let out = s;
+  for (const p of phrases || []) {
+    if (!p || !out.includes(p)) continue;
+    const ch = String.fromCharCode(0xE000 + saved.length);
+    saved.push({ ch, phrase: p });
+    out = out.split(p).join(ch.repeat(p.length));
+  }
+  return { s: out, saved };
+}
+
+function restoreSpans(s, saved) {
+  let out = s;
+  for (const { ch, phrase } of saved) out = out.split(ch.repeat(phrase.length)).join(phrase);
+  return out;
+}
+
 /** 修复单个未受保护片段：日期、术语、中英间距 */
 function fixSegment(seg, terms) {
   let count = 0;
@@ -460,9 +523,12 @@ function fixSegment(seg, terms) {
     return fixed;
   });
 
+  const protectedSpans = protectSpans(s, terms.protectedPhrases || []);
+  s = protectedSpans.s;
   for (const t of terms) {
     s = s.replace(termRegex(t.wrong), () => { count++; return t.std; });
   }
+  s = restoreSpans(s, protectedSpans.saved);
 
   const before = s;
   s = s.replace(new RegExp(`([${CJK}])([A-Za-z0-9])`, 'g'), '$1 $2')
