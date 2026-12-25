@@ -14,6 +14,8 @@ jobs:
           node-version: '20'
       - name: Validate glossary.json
         run: node scripts/check-glossary.js
+      - name: Test doc-quality rules
+        run: node scripts/test-doc-quality.js
       - name: Check derived files are in sync
         run: |
           node scripts/glossary-aliases.js
