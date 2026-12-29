@@ -25,6 +25,11 @@
             "items": { "type": "string" },
             "description": "现有素材/历史中出现过的非标准写法,需在文档中收敛到标准写法。自动化 term-check 据此判违规则。无错误写法留空数组 []。"
           },
+          "保护写法": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "合法写法,可能包含某条错误写法的子串但本身不是错误;检查与替换时须整体保护,不按错误写法处理(如 D-Robotics 条目的「地瓜机器人」)。"
+          },
           "英文名称": {
             "type": "string",
             "description": "CAT 翻译目标写法。与标准写法相同=保持英文不译(如 Fastboot→Fastboot);中文概念给译文(如 烧录→Flashing)。"

@@ -61,6 +61,13 @@ entries.forEach((e, i) => {
   if (e['错误写法'] !== undefined && (!Array.isArray(e['错误写法']) || e['错误写法'].some(x => typeof x !== 'string'))) {
     errors.push(`${loc}：「错误写法」须为字符串数组`);
   }
+  if (e['保护写法'] !== undefined) {
+    if (!Array.isArray(e['保护写法']) || e['保护写法'].some(x => typeof x !== 'string' || !x.trim())) {
+      errors.push(`${loc}：「保护写法」须为非空字符串数组`);
+    } else if (Array.isArray(e['错误写法']) && e['保护写法'].some(x => e['错误写法'].includes(x))) {
+      errors.push(`${loc}：「保护写法」与「错误写法」不能包含相同词条`);
+    }
+  }
 });
 
 if (errors.length) {
