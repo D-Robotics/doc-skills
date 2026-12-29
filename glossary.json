@@ -1147,7 +1147,7 @@
     {
       "分类": "产品命名",
       "标准写法": "闪连接口",
-      "错误写法": ["闪连口", "闪连", "烧录口", "Flashing port", "QuickLink Port"],
+      "错误写法": ["闪连口", "Flashing port", "QuickLink Port"],
       "英文名称": "QuickLink port",
       "全称": "",
       "简称": "",
