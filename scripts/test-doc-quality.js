@@ -84,6 +84,32 @@ check('派生错误「D-Robotics机器人」无空格写法被检出', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+// 4. 图片 http：仅对自有图床判定；外部图床既不报也不改
+const OWN = 'rdk-doc.oss-cn-beijing.aliyuncs.com';
+check('自有图床的 http 图片被检出并可自动修复（<img> 与 Markdown 两种写法）', () => {
+  const body = `# 测试\n\n<img src="http://${OWN}/a.png" alt="a" />\n\n![b](http://${OWN}/b.png)\n`;
+  const { dir, file } = makeTmp(body);
+  const scan = run(file);
+  const hits = scan.json.findings.filter(f => f.rule === 'image/http');
+  assert(hits.length === 2, `应检出 2 处，实际 ${hits.length}`);
+  run(file, ['--fix']);
+  const out = fs.readFileSync(file, 'utf8');
+  assert(out.includes(`https://${OWN}/a.png`) && out.includes(`https://${OWN}/b.png`), '自有图床 http 未改为 https');
+  assert(!out.includes(`http://${OWN}`), '仍残留自有图床 http://');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+check('外部图床的 http 图片不报、不改（对方可能不支持 https）', () => {
+  const body = '# 测试\n\n<img src="http://example.com/x.png" alt="x" />\n\n![y](http://example.org/y.png)\n';
+  const { dir, file } = makeTmp(body);
+  const scan = run(file);
+  assert(!scan.json.findings.some(f => f.rule === 'image/http'), '外部图床不应触发 image/http');
+  run(file, ['--fix']);
+  const out = fs.readFileSync(file, 'utf8');
+  assert(out.includes('http://example.com/x.png') && out.includes('http://example.org/y.png'), '外部图床被误改');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 if (failed) {
   console.error(`✗ ${failed} 个测试失败`);
   process.exit(1);
