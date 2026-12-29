@@ -164,6 +164,12 @@ const FENCE_RE = /^\s*(`{3,}|~{3,})(.*)$/;
 
 // ---------- 规则 ----------
 
+// 只对自有图床判定 http://。外部 http 图片既不报也不改——对方可能不支持
+// https，替换会把图改坏，而脚本无从判断。
+const OWN_IMG_HOSTS = new Set([
+  'rdk-doc.oss-cn-beijing.aliyuncs.com',
+]);
+
 const RULES = {
   'spacing/cjk-latin': { severity: 'error', desc: '中英文/数字之间缺空格' },
   'spacing/cjk-link': { severity: 'warn', desc: '中文与链接之间缺空格' },
@@ -314,9 +320,13 @@ function scanFile(file, text, terms) {
       }
     }
 
-    // --- 图片 http ---
-    const imgRaw = line.match(/<img[^>]*\ssrc=(["'])http:\/\//i) || line.match(/!\[[^\]]*\]\(http:\/\//);
-    if (imgRaw) push('image/http', lineNo, '图片使用 http://，请改为 https://');
+    // --- 图片 http（仅自有图床）---
+    const imgHttp =
+      line.match(/<img[^>]*\ssrc=["']http:\/\/([^"'\s/]+)/i) ||
+      line.match(/!\[[^\]]*\]\(http:\/\/([^/\s)]+)/);
+    if (imgHttp && OWN_IMG_HOSTS.has(imgHttp[1].toLowerCase())) {
+      push('image/http', lineNo, '图片使用 http://，请改为 https://');
+    }
 
     // --- <br> ---
     if (/<br\s*>/.test(line)) push('html/br', lineNo, '<br> 缺少斜杠，MDX 下应为 <br />');
@@ -601,8 +611,16 @@ function fixText(text, terms) {
 
     let out = line;
     out = out.replace(/<br\s*>/g, () => { count++; return '<br />'; });
-    out = out.replace(/(<img[^>]*\ssrc=["'])http:\/\//gi, (m, p) => { count++; return p + 'https://'; });
-    out = out.replace(/(!\[[^\]]*\]\()http:\/\//g, (m, p) => { count++; return p + 'https://'; });
+    out = out.replace(/(<img[^>]*\ssrc=["'])http:\/\/([^"'\s/]+)/gi, (m, p, host) => {
+      if (!OWN_IMG_HOSTS.has(host.toLowerCase())) return m;
+      count++;
+      return p + 'https://' + host;
+    });
+    out = out.replace(/(!\[[^\]]*\]\()http:\/\/([^/\s)]+)/g, (m, p, host) => {
+      if (!OWN_IMG_HOSTS.has(host.toLowerCase())) return m;
+      count++;
+      return p + 'https://' + host;
+    });
 
     out = mapUnprotected(out, (seg) => {
       const r = fixSegment(seg, terms);
